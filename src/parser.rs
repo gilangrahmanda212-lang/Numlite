@@ -44,6 +44,7 @@ impl Parser {
         
         let line = self.peek().line;
 
+        // --- DETEKSI STRUCT ASSIGNMENT ---
         if let TokenKind::Identifier(name) = self.peek().kind.clone() {
             if self.tokens.get(self.pos + 1).map(|t| &t.kind) == Some(&TokenKind::Dot) {
                 self.advance(); 
@@ -63,6 +64,7 @@ impl Parser {
             }
         }
 
+        // --- DETEKSI HOLD ---
         if let TokenKind::Identifier(id) = self.peek().kind.clone() {
             if id == "hold" {
                 self.advance();
@@ -77,6 +79,7 @@ impl Parser {
             }
         }
 
+        // --- DETEKSI FUNCTION ---
         if self.peek().kind == TokenKind::Function {
             self.advance();
             let mut name = match self.advance().kind {
@@ -115,6 +118,7 @@ impl Parser {
             return Ok(Stmt { kind: StmtKind::FunctionDef(crate::ast::FunctionDef { name, params, body }), line });
         }
 
+        // --- DETEKSI FOR ---
         if self.peek().kind == TokenKind::For {
             self.advance();
             let var = match self.advance().kind {
@@ -136,6 +140,7 @@ impl Parser {
             return Ok(Stmt { kind: StmtKind::For { var, iter, body }, line });
         }
 
+        // --- DETEKSI WHILE ---
         if self.peek().kind == TokenKind::While {
             self.advance();
             let cond = self.parse_range()?;
@@ -150,6 +155,7 @@ impl Parser {
             return Ok(Stmt { kind: StmtKind::While { cond, body }, line });
         }
 
+        // --- DETEKSI IF ---
         if self.peek().kind == TokenKind::If {
             self.advance();
             let cond = self.parse_range()?;
@@ -178,6 +184,7 @@ impl Parser {
             return Ok(Stmt { kind: StmtKind::If { cond, then_body, else_body }, line });
         }
 
+        // --- DETEKSI SWITCH ---
         if self.peek().kind == TokenKind::Switch {
             self.advance();
             let expr = self.parse_range()?;
@@ -220,6 +227,7 @@ impl Parser {
         if self.peek().kind == TokenKind::Break { self.advance(); return Ok(Stmt { kind: StmtKind::Break, line }); }
         if self.peek().kind == TokenKind::Continue { self.advance(); return Ok(Stmt { kind: StmtKind::Continue, line }); }
 
+        // --- DETEKSI FUNGSI / ASSIGNMENT ---
         if let TokenKind::Identifier(name) = self.peek().kind.clone() {
             let next_tok = self.tokens.get(self.pos + 1);
             if next_tok.map(|t| &t.kind) == Some(&TokenKind::LParen) {
@@ -247,22 +255,34 @@ impl Parser {
                                 if let Some(Expr { kind: ExprKind::String(s), .. }) = args.get(0) { self.current_ylabel = s.clone(); }
                                 return Ok(Stmt { kind: StmtKind::Expr(Expr { kind: ExprKind::Call { name: "figure".to_string(), args: vec![] }, line }), line });
                             }
+                            "legend" => {
+                                return Ok(Stmt { kind: StmtKind::Legend, line });
+                            }
                             "plot" | "stem" => {
                                 let (x_opt, y_expr) = if args.len() == 1 {
                                     (None, args[0].clone())
-                                } else if args.len() == 2 {
+                                } else if args.len() >= 2 {
                                     (Some(args[0].clone()), args[1].clone())
                                 } else {
                                     return Err(format!("{}: butuh 1 atau 2 argumen", name));
                                 };
                                 
+                                let mut color = String::new();
+                                let mut label = String::new();
+                                if args.len() >= 3 {
+                                    if let ExprKind::String(c) = &args[2].kind { color = c.clone(); }
+                                }
+                                if args.len() >= 4 {
+                                    if let ExprKind::String(l) = &args[3].kind { label = l.clone(); }
+                                }
+
                                 let title = self.current_title.clone();
                                 let xlabel = self.current_xlabel.clone();
                                 let ylabel = self.current_ylabel.clone();
                                 self.current_title.clear(); self.current_xlabel.clear(); self.current_ylabel.clear();
                                 
                                 let plot_type = if name == "plot" { PlotType::Line } else { PlotType::Stem };
-                                return Ok(Stmt { kind: StmtKind::Plot { title, xlabel, ylabel, plot_type, x: x_opt, y: y_expr }, line });
+                                return Ok(Stmt { kind: StmtKind::Plot { title, xlabel, ylabel, plot_type, x: x_opt, y: y_expr, color, label }, line });
                             }
                             _ => {}
                         }
@@ -464,7 +484,7 @@ impl Parser {
                 TokenKind::Comma => { self.advance(); }
                 TokenKind::RBrace => { self.advance(); break; }
                 TokenKind::Newline => { self.advance(); }
-                _ => {} // Abaikan spasi
+                _ => {} 
             }
         }
         Ok(Expr { kind: ExprKind::CellLit { elements }, line })
@@ -487,7 +507,7 @@ impl Parser {
                 TokenKind::Semicolon => { self.advance(); rows.push(current_row); current_row = Vec::new(); }
                 TokenKind::RBracket => { self.advance(); rows.push(current_row); break; }
                 TokenKind::Newline => { self.advance(); rows.push(current_row); current_row = Vec::new(); }
-                _ => {} // Abaikan spasi
+                _ => {} 
             }
         }
         let is_concat = rows.iter().any(|row| row.iter().any(|e| matches!(e.kind, ExprKind::Var(_) | ExprKind::Call { .. } | ExprKind::Range { .. })));
@@ -514,4 +534,4 @@ impl Parser {
         }
         Ok(Expr { kind: ExprKind::MatrixLit { rows }, line })
     }
-} // <-- Penutup impl Parser
+}

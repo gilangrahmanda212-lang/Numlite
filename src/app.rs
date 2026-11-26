@@ -190,7 +190,12 @@ impl NumLiteApp {
                         StmtKind::Hold(on) => {
                             self.hold_on = on;
                         }
-                        StmtKind::Plot { title, xlabel, ylabel, plot_type, x, y } => {
+                        StmtKind::Legend => {
+                            if let Some(last) = self.plots.last_mut() {
+                                last.show_legend = true;
+                            }
+                        }
+                        StmtKind::Plot { title, xlabel, ylabel, plot_type, x, y, color, label } => {
                             let y_val = eval(&y, &self.env).unwrap_or(Value::Scalar(0.0)).as_matrix();
                             
                             let x_val = if let Some(x_expr) = x {
@@ -206,7 +211,19 @@ impl NumLiteApp {
                                 continue;
                             }
 
-                            let new_line = LineData { x: x_val.data, y: y_val.data, plot_type };
+                            let c = match color.as_str() {
+                                "r" => egui::Color32::RED,
+                                "b" => egui::Color32::from_rgb(0, 0, 255),
+                                "g" => egui::Color32::GREEN,
+                                "y" => egui::Color32::YELLOW,
+                                "c" => egui::Color32::from_rgb(0, 255, 255),
+                                "m" => egui::Color32::from_rgb(255, 0, 255),
+                                "k" => egui::Color32::BLACK,
+                                "w" => egui::Color32::WHITE,
+                                _ => egui::Color32::GREEN,
+                            };
+
+                            let new_line = LineData { x: x_val.data, y: y_val.data, plot_type, color: c, label };
 
                             if self.hold_on && !self.plots.is_empty() {
                                 let last = self.plots.last_mut().unwrap();
@@ -214,6 +231,7 @@ impl NumLiteApp {
                             } else {
                                 self.plots.push(PlotData {
                                     title, xlabel, ylabel,
+                                    show_legend: false,
                                     lines: vec![new_line],
                                 });
                             }
@@ -227,12 +245,12 @@ impl NumLiteApp {
                     }
                 }
                 Err(e) => {
-    if e != "Eof" { 
-        let current_line = parser.current_line();
-        captured_output.push_str(&format!("Parser Error pada baris {}: {}\n", current_line, e)); 
-    }
-    break;
-}
+                    if e != "Eof" { 
+                        let current_line = parser.current_line();
+                        captured_output.push_str(&format!("Parser Error pada baris {}: {}\n", current_line, e)); 
+                    }
+                    break;
+                }
             }
         }
         
@@ -242,7 +260,7 @@ impl NumLiteApp {
         }
     }
 
-    fn draw_plot(&self, ui: &mut egui::Ui, plot: &PlotData, height: f32) {
+        fn draw_plot(&self, ui: &mut egui::Ui, plot: &PlotData, height: f32) {
         let (response, painter) = ui.allocate_painter(egui::vec2(ui.available_width(), height), egui::Sense::hover());
         let full_rect = response.rect;
 
@@ -255,16 +273,23 @@ impl NumLiteApp {
             for &v in &line.y { if v < min_y { min_y = v; } if v > max_y { max_y = v; } }
         }
 
-        let range_x = if (max_x - min_x).abs() < 1e-9 { 1.0 } else { max_x - min_x };
-        let range_y = if (max_y - min_y).abs() < 1e-9 { 1.0 } else { max_y - min_y };
+        let raw_range_x = if (max_x - min_x).abs() < 1e-9 { 1.0 } else { max_x - min_x };
+        let raw_range_y = if (max_y - min_y).abs() < 1e-9 { 1.0 } else { max_y - min_y };
+        
+        let padding_y = raw_range_y * 0.1;
+        let draw_min_y = min_y - padding_y;
+        let draw_max_y = max_y + padding_y;
+        let range_y = draw_max_y - draw_min_y;
+        let range_x = raw_range_x;
+        let draw_min_x = min_x; 
 
         let font_grid = egui::FontId::proportional(10.0);
         let text_color = Color32::LIGHT_GRAY;
         let font_label = egui::FontId::proportional(13.0);
         let label_color = Color32::WHITE;
 
-        let y_max_str = format!("{:.1}", max_y);
-        let y_min_str = format!("{:.1}", min_y);
+        let y_max_str = format!("{:.1}", draw_max_y);
+        let y_min_str = format!("{:.1}", draw_min_y);
         let max_tick_str = if y_max_str.len() > y_min_str.len() { &y_max_str } else { &y_min_str };
         let tick_width = ui.fonts(|f| f.layout_no_wrap(max_tick_str.clone(), font_grid.clone(), text_color).rect.width());
 
@@ -277,13 +302,19 @@ impl NumLiteApp {
         let margin_left = tick_width + ylabel_width + 20.0;
         let margin_top = 30.0;
         let margin_bottom = 45.0;
-        let margin_right = 15.0;
+        
+        // --- PERUBAHAN DI SINI ---
+        // Kita pesan ruang legenda di sebelah kanan (misal 120px) jika legenda diaktifkan
+        let legend_space = if plot.show_legend { 130.0 } else { 15.0 }; 
+        let margin_right = legend_space;
 
         let rect = egui::Rect::from_min_max(
             egui::pos2(full_rect.left() + margin_left, full_rect.top() + margin_top),
             egui::pos2(full_rect.right() - margin_right, full_rect.bottom() - margin_bottom)
         );
 
+        // Gambar border grafik agar terlihat terpisah
+        painter.rect_stroke(rect, 0.0, egui::Stroke::new(1.0_f32, Color32::from_rgb(60, 60, 60)));
         painter.rect_filled(rect, 0.0, Color32::from_rgb(20, 20, 30));
         
         let grid_pen = egui::Stroke::new(1.0_f32, Color32::from_rgb(50, 50, 50));
@@ -291,12 +322,12 @@ impl NumLiteApp {
 
         for i in 0..=4 {
             let ratio = i as f64 / 4.0;
-            let y_val = min_y + ratio * range_y;
+            let y_val = draw_min_y + ratio * range_y;
             let py = rect.bottom() - (ratio * rect.height() as f64) as f32;
             painter.line_segment([egui::pos2(rect.left(), py), egui::pos2(rect.right(), py)], grid_pen);
             painter.text(egui::pos2(rect.left() - 5.0, py), egui::Align2::RIGHT_CENTER, format!("{:.1}", y_val), font_grid.clone(), text_color);
             
-            let x_val = min_x + ratio * range_x;
+            let x_val = draw_min_x + ratio * range_x;
             let px = rect.left() + (ratio * rect.width() as f64) as f32;
             painter.line_segment([egui::pos2(px, rect.top()), egui::pos2(px, rect.bottom())], grid_pen);
             painter.text(egui::pos2(px, rect.bottom() + 5.0), egui::Align2::CENTER_TOP, format!("{:.1}", x_val), font_grid.clone(), text_color);
@@ -315,14 +346,8 @@ impl NumLiteApp {
         if !plot.ylabel.is_empty() {
             let galley = painter.layout_no_wrap(plot.ylabel.clone(), font_label, label_color);
             let text_height = galley.rect.width(); 
-            
-            let pos = egui::pos2(
-                rect.left() - tick_width - 15.0, 
-                rect.center().y + text_height / 2.0
-            );
-            
-            let shape = egui::epaint::TextShape::new(pos, galley, label_color)
-                .with_angle(-std::f32::consts::FRAC_PI_2);
+            let pos = egui::pos2(rect.left() - tick_width - 15.0, rect.center().y + text_height / 2.0);
+            let shape = egui::epaint::TextShape::new(pos, galley, label_color).with_angle(-std::f32::consts::FRAC_PI_2);
             painter.add(shape);
         }
 
@@ -331,29 +356,66 @@ impl NumLiteApp {
                 PlotType::Line => {
                     let mut points = Vec::new();
                     for i in 0..line.x.len() {
-                        let px = rect.left() + ((line.x[i] - min_x) / range_x * rect.width() as f64) as f32;
-                        let py = rect.bottom() - ((line.y[i] - min_y) / range_y * rect.height() as f64) as f32;
+                        let px = rect.left() + ((line.x[i] - draw_min_x) / range_x * rect.width() as f64) as f32;
+                        let py = rect.bottom() - ((line.y[i] - draw_min_y) / range_y * rect.height() as f64) as f32;
                         points.push(egui::pos2(px, py));
                     }
                     if points.len() > 1 {
-                        painter.add(egui::Shape::line(points, egui::Stroke::new(2.0_f32, Color32::GREEN)));
+                        painter.add(egui::Shape::line(points, egui::Stroke::new(2.0_f32, line.color)));
                     }
                 }
                 PlotType::Stem => {
-                    let y_zero = if min_y <= 0.0 && max_y >= 0.0 {
-                        rect.bottom() - ((0.0 - min_y) / range_y * rect.height() as f64) as f32
+                    let y_zero = if draw_min_y <= 0.0 && draw_max_y >= 0.0 {
+                        rect.bottom() - ((0.0 - draw_min_y) / range_y * rect.height() as f64) as f32
                     } else {
                         rect.bottom()
                     };
                     
                     for i in 0..line.x.len() {
-                        let px = rect.left() + ((line.x[i] - min_x) / range_x * rect.width() as f64) as f32;
-                        let py = rect.bottom() - ((line.y[i] - min_y) / range_y * rect.height() as f64) as f32;
+                        let px = rect.left() + ((line.x[i] - draw_min_x) / range_x * rect.width() as f64) as f32;
+                        let py = rect.bottom() - ((line.y[i] - draw_min_y) / range_y * rect.height() as f64) as f32;
                         
-                        painter.line_segment([egui::pos2(px, y_zero), egui::pos2(px, py)], egui::Stroke::new(1.5_f32, Color32::GREEN));
-                        painter.circle_filled(egui::pos2(px, py), 3.0, Color32::GREEN);
+                        painter.line_segment([egui::pos2(px, y_zero), egui::pos2(px, py)], egui::Stroke::new(1.5_f32, line.color));
+                        painter.circle_filled(egui::pos2(px, py), 3.0, line.color);
                     }
                 }
+            }
+        }
+
+        // --- PERUBAHAN DI SINI: LEGEND DIPISAH DI SEBELAH KANAN ---
+        if plot.show_legend {
+            // Posisi legenda di area margin kanan
+            let legend_start_x = rect.right() + 15.0;
+            let mut legend_y = rect.top() + 10.0;
+            
+            // Teks judul legenda (Opsional)
+            painter.text(
+                egui::pos2(legend_start_x, rect.top()),
+                egui::Align2::LEFT_TOP,
+                "Legend",
+                egui::FontId::proportional(11.0),
+                Color32::GRAY
+            );
+            
+            for line in &plot.lines {
+                if line.label.is_empty() { continue; }
+                
+                // Gambar garis sampel
+                painter.line_segment(
+                    [egui::pos2(legend_start_x, legend_y + 5.0), egui::pos2(legend_start_x + 20.0, legend_y + 5.0)],
+                    egui::Stroke::new(2.0_f32, line.color)
+                );
+                
+                // Gambar teks label
+                painter.text(
+                    egui::pos2(legend_start_x + 25.0, legend_y),
+                    egui::Align2::LEFT_TOP,
+                    &line.label,
+                    egui::FontId::proportional(12.0),
+                    Color32::LIGHT_GRAY
+                );
+                
+                legend_y += 20.0;
             }
         }
     }
@@ -368,7 +430,6 @@ impl eframe::App for NumLiteApp {
         let margin_header = egui::Margin { left: 10.0, right: 10.0, top: 10.0, bottom: 10.0 };
         let margin_konten = egui::Margin { left: 10.0, right: 10.0, top: 8.0, bottom: 8.0 };
 
-        // 1. PANEL ATAS (Header)
         egui::TopBottomPanel::top("top_panel")
             .frame(egui::Frame::none().fill(bg_bar).inner_margin(margin_header))
             .show(ctx, |ui| {
@@ -399,7 +460,6 @@ impl eframe::App for NumLiteApp {
                     Color32::from_rgb(160, 160, 165)
                 };
 
-                // PERBAIKAN: Tambahkan _f32
                 let stroke = egui::Stroke::new(1.8_f32, line_color);
                 let center = rect.center();
                 let half_w = 8.0;
@@ -424,7 +484,6 @@ impl eframe::App for NumLiteApp {
             });
         });
 
-        // 2. PANEL TAB
         egui::TopBottomPanel::top("tab_panel")
             .frame(egui::Frame::none().fill(bg_bar).inner_margin(egui::Margin { left: 10.0, right: 10.0, top: 5.0, bottom: 0.0 }))
             .show(ctx, |ui| {
@@ -461,7 +520,6 @@ impl eframe::App for NumLiteApp {
             });
         });
 
-        // 3. PANEL KIRI (BURGER MENU)
         if self.menu_open {
             egui::SidePanel::left("burger_menu")
                 .exact_width(240.0)
@@ -511,7 +569,6 @@ impl eframe::App for NumLiteApp {
                 });
         }
 
-        // 4. PANEL KANAN (PLOT)
         egui::SidePanel::right("plot_panel").resizable(true).default_width(400.0).show(ctx, |ui| {
             ui.heading("Figure");
             egui::ScrollArea::vertical().show(ui, |ui| {
@@ -530,7 +587,6 @@ impl eframe::App for NumLiteApp {
             });
         });
 
-        // 5. PANEL CONSOLE LOG
         let available_height = ctx.available_rect().height();
         let min_console_height = 38.0;
         let max_console_height = (available_height - 120.0).max(min_console_height);
@@ -543,23 +599,19 @@ impl eframe::App for NumLiteApp {
             .frame(egui::Frame::none()
                 .fill(Color32::from_rgb(25, 25, 25))
                 .inner_margin(egui::Margin { left: 10.0, right: 10.0, top: 8.0, bottom: 8.0 })
-                // PERBAIKAN: Tambahkan _f32
                 .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(50, 50, 50)))
             );
 
         console_panel.show(ctx, |ui| {
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                // HEADER CONSOLE
                 ui.horizontal(|ui| {
                     ui.heading("Console Output");
                     
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        // Tombol Copy
                         if ui.add_sized([80.0, 24.0], egui::Button::new("📋 Copy")).clicked() {
                             ui.output_mut(|o| o.copied_text = self.output.clone());
                         }
                         
-                        // Tombol Clear
                         if ui.add_sized([80.0, 24.0], egui::Button::new("🗑 Clear")).clicked() {
                             self.output.clear();
                         }
@@ -568,7 +620,6 @@ impl eframe::App for NumLiteApp {
                 
                 ui.separator();
 
-                // AREA SCROLL LOG
                 if ui.available_height() > 10.0 {
                     egui::ScrollArea::vertical()
                         .max_height(ui.available_height())
@@ -585,7 +636,6 @@ impl eframe::App for NumLiteApp {
             });
         });
 
-        // 6. PANEL TENGAH (EDITOR)
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(bg_editor).inner_margin(margin_konten))
             .show(ctx, |ui| {

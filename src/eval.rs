@@ -308,6 +308,7 @@ pub fn exec_stmt(stmt: &Stmt, env: &mut Env, capture_output: &mut String, is_in_
         }
 
         StmtKind::Plot { .. } => Ok(ControlFlow::Normal),
+        StmtKind::Legend => Ok(ControlFlow::Normal),
         StmtKind::Hold(_) => Ok(ControlFlow::Normal),
         
         StmtKind::Expr(Expr { kind: ExprKind::Call { name, args }, line }) if name == "run" => {
@@ -436,8 +437,7 @@ pub fn exec_stmt(stmt: &Stmt, env: &mut Env, capture_output: &mut String, is_in_
             }
             Ok(ControlFlow::Normal)
         }
-        
-        StmtKind::Switch { expr, cases, otherwise } => {
+          StmtKind::Switch { expr, cases, otherwise } => {
             let val = eval(expr, env)?;
             let mut matched = false;
             for (case_expr, body) in cases {

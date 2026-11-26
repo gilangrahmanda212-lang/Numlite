@@ -64,7 +64,10 @@ pub enum StmtKind {
         plot_type: PlotType,
         x: Option<Expr>,
         y: Expr,
+        color: String,
+        label:String,
     },
+    Legend,
     Hold(bool),
     StructAssign { object: String, field: String, value: Expr },
 }
